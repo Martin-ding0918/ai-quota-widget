@@ -113,6 +113,8 @@ class OpenUsageClient:
             return self._token
         if resp.status_code in (400, 401):
             raise AuthError(_detail(resp, default="用户名或密码错误"))
+        if 300 <= resp.status_code < 400:
+            raise ApiError(f"服务器返回重定向（HTTP {resp.status_code}），请检查地址协议（如改用 https://）")
         raise ApiError(f"登录失败（HTTP {resp.status_code}）")
 
     def _get_json(self, path: str, params: Optional[dict] = None) -> Any:
@@ -123,6 +125,8 @@ class OpenUsageClient:
             resp = self._request("GET", path, params=params)
         if resp.status_code == 401:
             raise AuthError("令牌无效，且没有可用的登录凭据")
+        if 300 <= resp.status_code < 400:
+            raise ApiError(f"服务器返回重定向（HTTP {resp.status_code}），请检查地址协议（如改用 https://）")
         if resp.status_code != 200:
             raise ApiError(f"{path} 返回 HTTP {resp.status_code}")
         try:

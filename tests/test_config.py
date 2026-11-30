@@ -70,6 +70,10 @@ class TestNormalizeOrigin(unittest.TestCase):
             config.normalize_origin("https://openusage.example.com"),
         )
 
+    def test_port_zero_invalid_and_trailing_dot_stripped(self):
+        self.assertEqual(config.normalize_origin("http://example.com:0"), "")
+        self.assertEqual(config.normalize_origin("http://localhost.:4188"), "http://localhost:4188")
+
 
 class TestHttpSecurity(unittest.TestCase):
     def test_loopback_http_forms(self):
@@ -246,6 +250,25 @@ class TestTokenKeyringMigration(unittest.TestCase):
             with self.assertRaises(config.ConfigError):
                 config.set_stored_token(cfg, "http://a", "u", "tok-new")
         self.assertEqual(cfg["token"], "tok-old")
+
+    def test_load_config_sanitizes_bool_coords_and_non_string_tokens(self):
+        self._write({
+            "server_url": "http://localhost:4188",
+            "username": "admin",
+            "window_x": True,
+            "window_y": False,
+            "blink_enabled": "yes",
+            "snap_edge": 123,
+            "token": 12345,
+            "tokens": {"http://localhost:4188|admin": 999, "http://a|u": "ok"},
+        })
+        cfg = config.load_config()
+        self.assertIsNone(cfg["window_x"])
+        self.assertIsNone(cfg["window_y"])
+        self.assertIs(cfg["blink_enabled"], True)
+        self.assertEqual(cfg["snap_edge"], "")
+        self.assertEqual(cfg["token"], "")
+        self.assertEqual(cfg["legacy_tokens"], {"http://a|u": "ok"})
 
 
 class TestPasswordScoping(unittest.TestCase):

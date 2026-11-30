@@ -127,6 +127,16 @@ class TestLogin(unittest.TestCase):
         with self.assertRaises(ApiError):
             client.login()
 
+    def test_redirect_returns_clear_api_error(self):
+        client, _ = make_client([FakeResponse(301, None)])
+        with self.assertRaises(ApiError) as ctx:
+            client.login()
+        self.assertIn("重定向", str(ctx.exception))
+        client2, _ = make_client([FakeResponse(308, None)])
+        with self.assertRaises(ApiError) as ctx2:
+            client2.get_usage()
+        self.assertIn("重定向", str(ctx2.exception))
+
 
 class TestGetUsage(unittest.TestCase):
     def test_get_usage_ok(self):

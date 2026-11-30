@@ -250,7 +250,7 @@ def parse_services(payload, now=None):
         if kind == "custom" and isinstance(fields, list) and _has_kimi_marker(fields):
             kind = "kimi"
         error = str(result.get("error") or result.get("stale_error") or "")
-        stale = bool(result.get("stale_error")) or result.get("status") != "ok"
+        stale = bool(result.get("stale_error")) or str(result.get("status") or "").strip().lower() != "ok"
         hero, details, unavailable = None, (), False
         if data:
             if kind == "kimi":

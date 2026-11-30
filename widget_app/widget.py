@@ -24,7 +24,7 @@ POLL_ACTIVE_MS = 60_000
 COLLAPSE_MS = 1_500
 ANIMATION_MS = 220
 SNAP_THRESHOLD = 10
-BLINK_HALF_PERIOD_MS = 800
+BLINK_HALF_PERIOD_MS = 1000
 
 
 def _rect(qrect):
@@ -48,6 +48,7 @@ class QuotaWidget(QWidget):
         except config.ConfigError:
             pass
         self._client = self._make_client()
+        self._retired_clients = set()
         self._services = {}
         self._signatures = {}
         self._quiet = {}
@@ -58,6 +59,7 @@ class QuotaWidget(QWidget):
         self._fetch_inflight = False
         self._manual_pending = False
         self._snapshot_loaded = False
+        self._last_paint_minute = None
         self._blink_enabled = bool(self._cfg.get("blink_enabled", True))
         self._settings_dialog = None
         self._error_dialog = None
@@ -90,18 +92,27 @@ class QuotaWidget(QWidget):
         self.failed.connect(self._on_failed)
 
         x, y = (self._cfg.get("window_x"), self._cfg.get("window_y"))
-        screen = QApplication.screenAt(QRect(x, y, 1, 1).center()) if isinstance(x, int) and isinstance(y, int) else None
+        valid_pos = type(x) is int and type(y) is int
+        screen = QApplication.screenAt(QRect(x, y, 1, 1).center()) if valid_pos else None
         screen = screen or QApplication.primaryScreen()
         if screen:
             geo = _rect(screen.availableGeometry())
             grid = self._grid(bool(self._snap_edge), geo)
-            x = x if isinstance(x, int) else geo.x + geo.width - grid.width - 40
-            y = y if isinstance(y, int) else geo.y + 60
+            x = x if type(x) is int else geo.x + geo.width - grid.width - 40
+            y = y if type(y) is int else geo.y + 60
             self.setGeometry(_qt(window_rect(grid, geo, x, y, self._snap_edge)))
         self.refresh()
 
     def _scope(self):
         return config.credential_scope(self._cfg["server_url"], self._cfg["username"])
+
+    def _transport_error(self):
+        security = config.http_security(self._cfg.get("server_url") or "")
+        if security == "invalid":
+            return "服务器地址无效，请在设置中检查。"
+        if security == "insecure" and not self._cfg.get("allow_insecure_http", False):
+            return "已阻止不安全的 HTTP 连接，请在设置中改用 HTTPS 或显式允许不安全的 HTTP。"
+        return ""
 
     def _make_client(self):
         server, user = self._cfg["server_url"], self._cfg["username"]
@@ -118,6 +129,11 @@ class QuotaWidget(QWidget):
 
     def refresh(self, manual=False):
         if not self.has_credentials():
+            return
+        transport_error = self._transport_error()
+        if transport_error:
+            self._last_error = transport_error
+            self.update()
             return
         if self._fetch_inflight:
             self._manual_pending |= manual
@@ -140,8 +156,14 @@ class QuotaWidget(QWidget):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _close_retired_client(self, client):
+        if client in self._retired_clients:
+            self._retired_clients.discard(client)
+            client.close()
+
     def _on_snapshot_received(self, client, result):
         if client is not self._client:
+            self._close_retired_client(client)
             return
         before = self._selection()
         self._services = merge_services(result, self._services)
@@ -187,9 +209,11 @@ class QuotaWidget(QWidget):
             self._poll_timer.setInterval(interval)
 
     def _on_failed(self, client, error):
-        if client is self._client:
-            self._last_error = error
-            self._finish_poll(client)
+        if client is not self._client:
+            self._close_retired_client(client)
+            return
+        self._last_error = error
+        self._finish_poll(client)
 
     def _finish_poll(self, client):
         try:
@@ -295,12 +319,29 @@ class QuotaWidget(QWidget):
         elif self._snap_edge and not self.frameGeometry().contains(QCursor.pos()):
             self._animate(True)
 
+    def _has_blinking_service(self):
+        if not self._blink_enabled or self._last_error:
+            return False
+        panel, mini = self._selection()
+        ids = mini if self._t >= 0.5 else panel
+        for service_id in ids:
+            service = self._services.get(service_id)
+            if service is None or service.error or service.unavailable or service.stale:
+                continue
+            remaining = service.hero.remaining if service.hero else None
+            if remaining is not None and remaining < 10:
+                return True
+        return False
+
     def _tick(self):
         if (self._snap_edge and self._t < 0.999 and self._animation_target != 1
                 and self._menu is None and not self._dragging and not self._collapse_timer.isActive()
                 and not self.frameGeometry().contains(QCursor.pos())):
             self._collapse_timer.start()
-        self.update()
+        minute = int(time.time()) // 60
+        if self._has_blinking_service() or minute != self._last_paint_minute:
+            self._last_paint_minute = minute
+            self.update()
 
     def enterEvent(self, event):
         self._collapse_timer.stop()
@@ -478,7 +519,7 @@ class QuotaWidget(QWidget):
             menu.addAction("错误详情…", lambda: QTimer.singleShot(0, self.show_errors))
         menu.addAction("打开 OpenUsage 面板", self._open_dashboard)
         menu.addSeparator()
-        menu.addAction("退出", QApplication.quit)
+        menu.addAction("退出", self._quit)
 
         def hide():
             if self._menu is menu:
@@ -630,8 +671,12 @@ class QuotaWidget(QWidget):
         self._cfg = cfg
         if changed or password:
             old_client = self._client
+            was_inflight = self._fetch_inflight
             self._client = self._make_client()
-            old_client.close()
+            if was_inflight:
+                self._retired_clients.add(old_client)
+            else:
+                old_client.close()
             self._fetch_inflight = self._manual_pending = False
             self._credential_warning = ""
             self._signatures.clear()
@@ -657,8 +702,13 @@ class QuotaWidget(QWidget):
                          window_y=self.y() if y is None else y, snap_edge=self._snap_edge)
         self._persist()
 
+    def _quit(self):
+        self.close()
+        QApplication.quit()
+
     def closeEvent(self, event):
-        self._client.close()
+        if not self._fetch_inflight:
+            self._client.close()
         super().closeEvent(event)
 
     def _persist(self):

@@ -6,12 +6,11 @@ CARD_W, CARD_H = 160, 176
 CARD_CELL_SIZE = 96
 MAX_MINI_CARDS = 3
 GAP, MARGIN = 8, 8
-TITLE_Y, HERO_CY, HERO_LABEL_Y, STATUS_Y = 7, 51, 76, 90
+TITLE_Y, HERO_CY, HERO_LABEL_Y = 7, 51, 76
 RING_STATUS_Y = 78
 DETAIL_START_Y = 100
 DETAIL_STEP_BAR = 35
 DETAIL_STEP_TEXT = 22
-DETAIL_ROWS = (DETAIL_START_Y, DETAIL_START_Y + DETAIL_STEP_BAR)
 VERTICAL_EDGES = ("left", "right")
 EDGES = ("top", "bottom", *VERTICAL_EDGES)
 
@@ -33,7 +32,7 @@ class Grid:
 
     @property
     def max_scroll(self):
-        return self.content_height - self.height
+        return max(0, self.content_height - self.height)
 
 
 def panel_layout(count, vertical, max_width, max_height):

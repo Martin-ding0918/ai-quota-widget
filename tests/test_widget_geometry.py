@@ -380,3 +380,63 @@ class TestWidget(unittest.TestCase):
             self.widget.show_errors()
             self.assertIsNotNone(self.widget._error_dialog)
             self.widget._error_dialog.close()
+
+    def test_refresh_blocks_unconfirmed_insecure_http(self):
+        self.widget._cfg["server_url"] = "http://10.0.0.100:4188"
+        self.widget._cfg["username"] = "admin"
+        self.widget._cfg["allow_insecure_http"] = False
+        self.widget._client = self.widget._make_client()
+        self.widget._client._token = "tok"
+        with patch("widget_app.widget.threading.Thread") as thread_cls:
+            self.widget.refresh()
+            thread_cls.assert_not_called()
+        self.assertFalse(self.widget._fetch_inflight)
+        self.assertIn("不安全的 HTTP", self.widget._last_error)
+
+    def test_inflight_old_client_closed_only_after_callback(self):
+        self.widget._cfg["username"] = "test"
+        self.widget._cfg["server_url"] = "http://localhost:4188"
+        old_client = self.widget._client
+        self.widget._fetch_inflight = True
+        self.widget.show_settings()
+        dialog = self.widget._settings_dialog
+        dialog.password.setText("new-pw")
+        with patch.object(old_client, "close") as old_close, \
+                patch.object(config, "set_password"), \
+                patch.object(config, "save_config"), \
+                patch.object(self.widget, "refresh"):
+            self.widget._save_settings()
+            old_close.assert_not_called()
+            self.assertIn(old_client, self.widget._retired_clients)
+            self.widget._on_failed(old_client, "aborted")
+            old_close.assert_called_once()
+            self.assertNotIn(old_client, self.widget._retired_clients)
+
+    def test_settings_order_buttons_disabled_when_list_disabled(self):
+        self.widget._cfg["username"] = "test"
+        self.widget._services = {}
+        self.widget.show_settings()
+        dialog = self.widget._settings_dialog
+        self.assertTrue(all(not btn.isEnabled() for btn in dialog._order_buttons))
+        dialog.populate({1: Service(1, "S1", "opencode")}, [1], [1])
+        self.assertTrue(all(btn.isEnabled() for btn in dialog._order_buttons))
+        dialog.user.setText("other")
+        self.assertTrue(all(not btn.isEnabled() for btn in dialog._order_buttons))
+
+    def test_tick_skips_redundant_repaints_within_same_minute_unless_blinking(self):
+        self.widget._services = {1: Service(1, "Kimi", "kimi", Metric("5 小时", remaining=80))}
+        with patch("widget_app.widget.time.time", return_value=600.0), \
+                patch.object(self.widget, "update") as update:
+            self.widget._tick()
+            self.widget._tick()
+            self.assertEqual(update.call_count, 1)
+        with patch("widget_app.widget.time.time", return_value=660.0), \
+                patch.object(self.widget, "update") as update:
+            self.widget._tick()
+            self.assertEqual(update.call_count, 1)
+        self.widget._services = {1: Service(1, "Kimi", "kimi", Metric("5 小时", remaining=5))}
+        with patch("widget_app.widget.time.time", return_value=660.0), \
+                patch.object(self.widget, "update") as update:
+            self.widget._tick()
+            self.widget._tick()
+            self.assertEqual(update.call_count, 2)

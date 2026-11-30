@@ -201,6 +201,10 @@ class TestServices(unittest.TestCase):
         self.assertIsNone(empty.hero)
         self.assertEqual(empty.details, ())
 
+    def test_status_ok_case_and_whitespace_normalized(self):
+        svc = parse_services([row(80, "openai", "OpenAI", {"credit_balance": {"total_available": "10"}}, status=" OK ")])[80]
+        self.assertFalse(svc.stale)
+
 
 class TestPreferences(unittest.TestCase):
     def test_upgrade_marker_survives_save_until_first_successful_migration(self):

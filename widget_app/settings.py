@@ -85,10 +85,12 @@ class SettingsDialog(QDialog):
         self.items.setAlternatingRowColors(True)
         display_layout.addWidget(self.items, 1)
         order_buttons = QHBoxLayout()
+        self._order_buttons = []
         for label, delta in (("上移", -1), ("下移", 1)):
             button = QPushButton(label)
             button.clicked.connect(lambda _checked, step=delta: self._move(step))
             order_buttons.addWidget(button)
+            self._order_buttons.append(button)
         order_buttons.addStretch()
         display_layout.addLayout(order_buttons)
         mini_form = QFormLayout()
@@ -133,6 +135,8 @@ class SettingsDialog(QDialog):
         with QSignalBlocker(self.items):
             self.items.clear()
             for service_id in dict.fromkeys([*panel_ids, *services]):
+                if service_id not in services:
+                    continue
                 service = services[service_id]
                 row = QListWidgetItem(f"{service.name}  ·  {service.kind}  ·  #{service_id}")
                 row.setData(Qt.ItemDataRole.UserRole, service_id)
@@ -157,7 +161,10 @@ class SettingsDialog(QDialog):
                     "此地址使用 HTTP，密码和 token 将明文传输；保存前请勾选上面的选项。")
         current = credential_scope(server, user) == self.scope
         panel_count = len(self._panel_ids())
-        self.items.setEnabled(current and bool(self.services))
+        list_enabled = current and bool(self.services)
+        self.items.setEnabled(list_enabled)
+        for button in self._order_buttons:
+            button.setEnabled(list_enabled)
         self.mini_a.setEnabled(current and panel_count >= 1)
         self.mini_b.setEnabled(current and panel_count >= 2)
         self.mini_c.setEnabled(current and panel_count >= 3 and self.mini_b.currentData() is not None)

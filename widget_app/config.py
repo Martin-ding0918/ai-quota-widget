@@ -59,26 +59,41 @@ class ConfigError(RuntimeError):
     """配置或凭据写入失败。"""
 
 
-def normalize_origin(server_url: str) -> str:
-    """规范化为 scheme://host[:port]（默认端口省略、主机小写、剥离路径），
-    作为凭据绑定的服务器身份；无法解析返回 ""。"""
+def _parse_server_url(server_url: str) -> tuple[str, str, int | None] | None:
+    """Parse and validate a server URL into (scheme, host, port).
+
+    Returns None for empty/malformed URLs, unsupported schemes, userinfo, or
+    out-of-range ports. Trailing dots on hostnames are stripped.
+    """
     text = (server_url or "").strip()
     if not text:
-        return ""
+        return None
     if "://" not in text:
         text = "http://" + text  # 裸 "host:port"（urlsplit 会整体当路径）
     try:
         parts = urlsplit(text)
         port = parts.port
     except ValueError:
-        return ""
+        return None
     scheme = (parts.scheme or "http").lower()
-    host = (parts.hostname or "").strip().lower()
+    host = (parts.hostname or "").strip().lower().rstrip(".")
     if not host or scheme not in ("http", "https") or parts.username is not None:
+        return None
+    if port is not None and not 0 < port < 65536:
+        return None
+    return scheme, host, port
+
+
+def normalize_origin(server_url: str) -> str:
+    """规范化为 scheme://host[:port]（默认端口省略、主机小写、剥离路径），
+    作为凭据绑定的服务器身份；无法解析返回 ""。"""
+    parsed = _parse_server_url(server_url)
+    if parsed is None:
         return ""
+    scheme, host, port = parsed
     if ":" in host:
         host = f"[{host}]"
-    if port and port != {"http": 80, "https": 443}.get(scheme):
+    if port is not None and port != {"http": 80, "https": 443}.get(scheme):
         return f"{scheme}://{host}:{port}"
     return f"{scheme}://{host}"
 
@@ -90,22 +105,10 @@ def http_security(server_url: str) -> str:
     "insecure" for other HTTP, and "invalid" for malformed URLs, userinfo in the
     URL, or an invalid port.
     """
-    text = (server_url or "").strip()
-    if not text:
+    parsed = _parse_server_url(server_url)
+    if parsed is None:
         return "invalid"
-    if "://" not in text:
-        text = "http://" + text
-    try:
-        parts = urlsplit(text)
-        port = parts.port
-    except ValueError:
-        return "invalid"
-    scheme = (parts.scheme or "http").lower()
-    host = (parts.hostname or "").strip().lower().rstrip(".")
-    if not host or scheme not in ("http", "https") or parts.username is not None:
-        return "invalid"
-    if port is not None and not 0 < port < 65536:
-        return "invalid"
+    scheme, host, _port = parsed
     if scheme == "https":
         return "secure"
     if host == "localhost" or host.endswith(".localhost"):
@@ -137,9 +140,14 @@ def load_config() -> dict:
     for k in DEFAULTS:
         if k in raw:
             cfg[k] = raw[k]
-    for key in ("server_url", "username", "legacy_service_scope"):
+    for key in ("server_url", "username", "snap_edge", "legacy_service_scope"):
         if not isinstance(cfg[key], str):
             cfg[key] = DEFAULTS[key]
+    for key in ("window_x", "window_y"):
+        if cfg[key] is not None and type(cfg[key]) is not int:
+            cfg[key] = None
+    if not isinstance(cfg.get("blink_enabled"), bool):
+        cfg["blink_enabled"] = True
     if not isinstance(cfg.get("allow_insecure_http"), bool):
         cfg["allow_insecure_http"] = False
     opacity = cfg.get("background_opacity")
@@ -150,10 +158,14 @@ def load_config() -> dict:
     cfg["service_preferences"] = _clean_preferences(cfg["service_preferences"])
     # 旧版遗留（迁移源，migrate_tokens_to_keyring 处理后清除）：
     # raw["token"] = v1.0.1 及之前的单 token 字段；raw["tokens"] = v1.0.2 的分桶
-    cfg["token"] = raw.get("token") or ""
-    cfg["legacy_tokens"] = raw.get("tokens") or {}
-    if not isinstance(cfg["legacy_tokens"], dict):
-        cfg["legacy_tokens"] = {}
+    raw_token = raw.get("token")
+    cfg["token"] = raw_token if isinstance(raw_token, str) else ""
+    raw_legacy = raw.get("tokens")
+    cfg["legacy_tokens"] = (
+        {k: v for k, v in raw_legacy.items() if isinstance(k, str) and isinstance(v, str)}
+        if isinstance(raw_legacy, dict)
+        else {}
+    )
     return cfg
 
 
@@ -186,10 +198,10 @@ def migrate_tokens_to_keyring(cfg: dict) -> bool:
     moved: list[tuple[str, str]] = []
     server = cfg.get("server_url") or ""
     username = cfg.get("username") or ""
-    if cfg.get("token") and username:
+    if isinstance(cfg.get("token"), str) and cfg["token"] and username:
         moved.append((credential_scope(server, username), cfg["token"]))
     for scope, token in (cfg.get("legacy_tokens") or {}).items():
-        if token and scope:
+        if isinstance(scope, str) and isinstance(token, str) and token and scope:
             moved.append((scope, token))
     if not moved or keyring is None:
         return False
