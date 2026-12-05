@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [v1.7.1] - 2026-12-05
+
+### 修复与加固
+
+- **启动期传输安全校验**：`config` 提取统一的 `_parse_server_url()`（拒绝畸形 URL、非 http/https、含 userInfo、越界端口，主机名去尾点），`normalize_origin()`/`http_security()` 共用；窗口启动与每次轮询前先校验，地址无效或存在未显式允许的不安全 HTTP 时直接给出中文提示、不发请求。
+- **配置加载防脏数据**：`load_config()` 对 `server_url`/`username`/`snap_edge`/`window_x`/`window_y`/`blink_enabled` 及遗留 `token`/`tokens` 做类型校验与清洗，避免手改或旧版残留的非字符串值引发崩溃。
+- **会话线程安全关闭**：切换服务器/凭据后旧 `OpenUsageClient` 标记为 retired，等它在途请求的回调返回后再 `close()`，不再在请求线程还在用时关闭 `requests.Session`。
+- **杂项**：闪烁半周期 800→1000ms；仅在确实有闪烁服务且有焦点时才启动闪烁定时器。
+
 ## [v1.7.0] - 2026-11-27
 
 ### 新增
